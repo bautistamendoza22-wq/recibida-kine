@@ -42,6 +42,11 @@ h1.ransom{font-size:clamp(2.6rem,9vw,4.6rem);color:var(--ink)}
 .hero{text-align:center;padding-top:clamp(28px,6vw,56px)}
 .hero .ransom{justify-content:center}
 .hero .datebar{margin-left:auto;margin-right:auto}
+.admin{border-top:1px solid var(--line);padding-top:12px}
+.admin summary{cursor:pointer;font-weight:700;font-size:.92rem}
+.admin[open] summary{margin-bottom:12px}
+.adminhead{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:.88rem;color:var(--muted);margin-bottom:12px}
+.adminhead .btn{padding:6px 12px;font-size:.85rem}
 /* Tarjetas con cinta */
 .panel{position:relative;box-shadow:0 2px 0 rgba(0,0,0,.04),0 10px 24px -14px rgba(60,45,20,.35)}
 .panel::before{content:"";position:absolute;top:-11px;left:22px;width:84px;height:22px;background:color-mix(in oklab,var(--tape,#E8C35A) 75%,transparent);transform:rotate(-4deg);box-shadow:0 1px 2px rgba(0,0,0,.12)}
@@ -149,6 +154,31 @@ header>div:first-child{min-width:0}
       <h2>Lista cerrada</h2>
       <p class="hint">Ya no se puede anotar más gente. ¡Gracias a todos los que se sumaron!</p>
       <p class="status" id="syncStatus">Conectando…</p>
+      <details class="admin" id="adminBox">
+        <summary>Acceso organizadores</summary>
+        <form class="addform" id="loginForm" autocomplete="off">
+          <div class="field"><label for="uIn">Usuario</label><input type="text" id="uIn" autocapitalize="none" spellcheck="false" required></div>
+          <div class="field"><label for="pIn">Contraseña</label><input type="password" id="pIn" enterkeyhint="go" required></div>
+          <p class="err" id="loginErr" hidden>Usuario o contraseña incorrectos.</p>
+          <button class="btn primary" type="submit">Entrar</button>
+        </form>
+        <div id="adminArea" hidden>
+          <div class="adminhead"><span>Modo organizador: podés anotar gente aunque la lista esté cerrada.</span><button class="btn" type="button" id="logoutBtn">Salir</button></div>
+      <form class="addform" id="addForm">
+        <div class="field">
+          <label for="nameIn">Nombre y apellido</label>
+          <input type="text" id="nameIn" maxlength="80" placeholder="Ej.: Juana Pérez" required>
+        </div>
+        <p class="err" id="addErr" hidden></p>
+        <button class="btn primary" type="submit" id="addBtn">Anotar</button>
+      </form>
+      <details class="bulk"><summary>Anotar varios a la vez</summary><div>
+      <p class="hint">Uno por renglón o separados por coma.</p>
+      <textarea id="bulkIn" rows="3" style="width:100%;font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px 12px;resize:vertical" placeholder="Juana Pérez&#10;Lucas Gómez"></textarea>
+      <button class="btn" type="button" id="bulkBtn">Anotar todos</button>
+      </div></details>
+        </div>
+      </details>
     </section>
 
     <section class="panel">
@@ -184,7 +214,7 @@ header>div:first-child{min-width:0}
     }).join(" ");
   }
   const CERRADA = true;
-  let useLocal = false, readOnly = CERRADA, started = false;
+  let useLocal = false, readOnly = false, started = false;
 
   // ---------- toast ----------
   let tt; function toast(msg){ const t=$("toast"); t.textContent=msg; t.hidden=false; clearTimeout(tt); tt=setTimeout(()=>t.hidden=true,2600); }
@@ -208,7 +238,7 @@ header>div:first-child{min-width:0}
   function setItems(list){ items=(list||[]).map(i=>({...i,name:cleanName(i.name)})).filter(i=>i.name).sort((a,b)=>a.ts-b.ts); render(); }
   async function refresh(){
     if(busy) return;
-    try{ const j=await api(); if(!busy) setItems(j.items); $("syncStatus").textContent=(CERRADA?"Lista final":"Lista compartida · se actualiza sola cada 15 segundos."); }
+    try{ const j=await api(); if(!busy) setItems(j.items); $("syncStatus").textContent=(CERRADA?"Lista cerrada · se actualiza sola cada 15 segundos.":"Lista compartida · se actualiza sola cada 15 segundos."); }
     catch(e){ $("syncStatus").textContent= scriptViejo ? "⚠ Falta actualizar el script de la planilla para usar la hoja Kine." : "No se pudo conectar con la lista. Revisá tu conexión; se reintenta sola."; }
   }
   function startData(){
@@ -232,6 +262,39 @@ header>div:first-child{min-width:0}
   }
 
 
+
+  $("addForm").addEventListener("submit", async e=>{
+    e.preventDefault();
+    const name=$("nameIn").value, note="";
+    if(!norm(name)) return;
+    $("addBtn").disabled=true; $("addBtn").textContent="Anotando…";
+    const r = await addNames([{name,note}]);
+    $("addBtn").disabled=false; $("addBtn").textContent="Anotar";
+    if(r.dup.length){ $("addErr").textContent=`${r.dup[0]} ya está en la lista.`; $("addErr").hidden=false; }
+    else if(r.n){ $("addErr").hidden=true; $("nameIn").value=""; toast("¡Anotado!"); }
+    $("nameIn").focus();
+  });
+  $("bulkBtn").onclick = async ()=>{
+    const names = $("bulkIn").value.split(/[\n,;]+/).map(s=>s.trim()).filter(Boolean);
+    if(!names.length) return;
+    $("bulkBtn").disabled=true; $("bulkBtn").textContent="Anotando…";
+    const r = await addNames(names.map(name=>({name})));
+    $("bulkBtn").disabled=false; $("bulkBtn").textContent="Anotar todos";
+    if(r.n||r.dup.length){ $("bulkIn").value=""; toast(`${r.n} anotado${r.n===1?"":"s"}`+(r.dup.length?` · ${r.dup.length} ya estaba${r.dup.length===1?"":"n"}`:"")); }
+  };
+  // ---------- acceso organizadores ----------
+  const ADMIN_USER="kine", ADMIN_PASS="recibida", AKEY="rkAdmin";
+  function isAdmin(){ try{ return sessionStorage.getItem(AKEY)==="1"; }catch(e){ return window.__rkAdmin===true; } }
+  function setAdmin(v){ window.__rkAdmin=v; try{ v?sessionStorage.setItem(AKEY,"1"):sessionStorage.removeItem(AKEY); }catch(e){} }
+  function showAdmin(on){ $("loginForm").hidden=on; $("adminArea").hidden=!on; if(on){ $("adminBox").open=true; } }
+  $("loginForm").addEventListener("submit",e=>{
+    e.preventDefault();
+    const ok = norm($("uIn").value).replace(/\s/g,"")===ADMIN_USER && $("pIn").value.trim().toLowerCase()===ADMIN_PASS;
+    if(ok){ $("loginErr").hidden=true; setAdmin(true); showAdmin(true); $("pIn").value=""; $("nameIn").focus(); }
+    else { $("loginErr").hidden=false; $("pIn").value=""; $("pIn").focus(); }
+  });
+  $("logoutBtn").onclick=()=>{ setAdmin(false); showAdmin(false); $("uIn").value=""; };
+  showAdmin(isAdmin());
 
   // ---------- delete ----------
   let pending=null, pendT;
